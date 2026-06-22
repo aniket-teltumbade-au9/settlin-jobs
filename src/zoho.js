@@ -2,10 +2,10 @@ const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
 
-const ZOHO_DOMAIN = process.env.ZOHO_DOMAIN || 'zoho.in';
-const ACCOUNTS_URL = `https://accounts.${ZOHO_DOMAIN}/oauth/v2`;
-const SHEET_API = `https://sheet.${ZOHO_DOMAIN}/api/v2`;
 const ENV_PATH = path.resolve(__dirname, '../.env');
+
+const getAccountsUrl = () => `https://accounts.${process.env.ZOHO_DOMAIN || 'zoho.in'}/oauth/v2`;
+const getSheetApi   = () => `https://sheet.${process.env.ZOHO_DOMAIN || 'zoho.in'}/api/v2`;
 
 // In-memory token cache
 let accessToken = null;
@@ -24,7 +24,7 @@ function getAuthUrl() {
     access_type: 'offline',
     prompt: 'consent',
   });
-  return `${ACCOUNTS_URL}/auth?${params.toString()}`;
+  return `${getAccountsUrl()}/auth?${params.toString()}`;
 }
 
 /**
@@ -32,7 +32,7 @@ function getAuthUrl() {
  * Persists the refresh token back into .env automatically.
  */
 async function exchangeCodeForTokens(code) {
-  const res = await axios.post(`${ACCOUNTS_URL}/token`, null, {
+  const res = await axios.post(`${getAccountsUrl()}/token`, null, {
     params: {
       code,
       client_id: process.env.ZOHO_CLIENT_ID,
@@ -64,7 +64,7 @@ async function refreshAccessToken() {
   const refreshToken = process.env.ZOHO_REFRESH_TOKEN;
   if (!refreshToken) throw new Error('No ZOHO_REFRESH_TOKEN set. Visit /zoho/auth to authorize first.');
 
-  const res = await axios.post(`${ACCOUNTS_URL}/token`, null, {
+  const res = await axios.post(`${getAccountsUrl()}/token`, null, {
     params: {
       refresh_token: refreshToken,
       client_id: process.env.ZOHO_CLIENT_ID,
@@ -130,7 +130,7 @@ async function appendToZohoSheet(rows) {
   payload.append('json_data', JSON.stringify(jsonData));
 
   const res = await axios.post(
-    `${SHEET_API}/${process.env.ZOHO_WORKBOOK_ID}`,
+    `${getSheetApi()}/${process.env.ZOHO_WORKBOOK_ID}`,
     payload,
     {
       headers: {
