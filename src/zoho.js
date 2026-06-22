@@ -1,50 +1,145 @@
 const axios = require('axios');
+const fs = require('fs');
+const path = require('path');
 
-const ZOHO_API_BASE = 'https://sheet.zoho.com/api/v2';
+const ACCOUNTS_URL = 'https://accounts.zoho.in/oauth/v2';
+const SHEET_API = 'https://sheet.zoho.in/api/v2';
+const ENV_PATH = path.resolve(__dirname, '../.env');
+
+// In-memory token cache
+let accessToken = null;
+let tokenExpiry = 0;
 
 /**
- * Appends rows to a Zoho Sheet starting at the configured range.
- * Each result row becomes: [url, whatsapp, mail, sms, rcs, total, date]
- *
- * Zoho Sheets API docs:
- * https://www.zoho.com/sheet/help/api/v2/
+ * Generates the Zoho OAuth authorization URL.
+ * User must visit this once to grant access.
  */
-async function appendToZohoSheet(rows) {
-  const { ZOHO_ACCESS_TOKEN, ZOHO_WORKBOOK_ID, ZOHO_SHEET_ID, ZOHO_START_RANGE } = process.env;
+function getAuthUrl() {
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: process.env.ZOHO_CLIENT_ID,
+    scope: 'ZohoSheet.dataAPI.UPDATE,ZohoSheet.dataAPI.READ',
+    redirect_uri: process.env.ZOHO_REDIRECT_URI,
+    access_type: 'offline',
+    prompt: 'consent',
+  });
+  return `${ACCOUNTS_URL}/auth?${params.toString()}`;
+}
 
-  if (!ZOHO_ACCESS_TOKEN || ZOHO_ACCESS_TOKEN === 'your_zoho_access_token_here') {
-    throw new Error('ZOHO_ACCESS_TOKEN is not configured in .env');
+/**
+ * Exchanges an auth code for access + refresh tokens.
+ * Persists the refresh token back into .env automatically.
+ */
+async function exchangeCodeForTokens(code) {
+  const res = await axios.post(`${ACCOUNTS_URL}/token`, null, {
+    params: {
+      code,
+      client_id: process.env.ZOHO_CLIENT_ID,
+      client_secret: process.env.ZOHO_CLIENT_SECRET,
+      redirect_uri: process.env.ZOHO_REDIRECT_URI,
+      grant_type: 'authorization_code',
+    },
+  });
+
+  const { access_token, refresh_token, expires_in } = res.data;
+  if (!access_token) throw new Error(`Token exchange failed: ${JSON.stringify(res.data)}`);
+
+  accessToken = access_token;
+  tokenExpiry = Date.now() + (expires_in - 60) * 1000;
+
+  // Persist refresh token to .env so it survives restarts
+  if (refresh_token) {
+    process.env.ZOHO_REFRESH_TOKEN = refresh_token;
+    persistRefreshToken(refresh_token);
   }
 
-  // Build the JSON array Zoho expects
-  const jsonData = rows.map((r) => ({
-    url:       r._id,
-    whatsapp:  r.whatsapp,
-    mail:      r.mail,
-    sms:       r.sms,
-    rcs:       r.rcs,
-    total:     r.total,
-    date:      r.date,
-  }));
+  return { access_token, refresh_token };
+}
+
+/**
+ * Uses the refresh token to get a new access token.
+ */
+async function refreshAccessToken() {
+  const refreshToken = process.env.ZOHO_REFRESH_TOKEN;
+  if (!refreshToken) throw new Error('No ZOHO_REFRESH_TOKEN set. Visit /zoho/auth to authorize first.');
+
+  const res = await axios.post(`${ACCOUNTS_URL}/token`, null, {
+    params: {
+      refresh_token: refreshToken,
+      client_id: process.env.ZOHO_CLIENT_ID,
+      client_secret: process.env.ZOHO_CLIENT_SECRET,
+      grant_type: 'refresh_token',
+    },
+  });
+
+  const { access_token, expires_in } = res.data;
+  if (!access_token) throw new Error(`Token refresh failed: ${JSON.stringify(res.data)}`);
+
+  accessToken = access_token;
+  tokenExpiry = Date.now() + (expires_in - 60) * 1000;
+
+  return access_token;
+}
+
+/**
+ * Returns a valid access token, refreshing if expired.
+ */
+async function getValidAccessToken() {
+  if (accessToken && Date.now() < tokenExpiry) return accessToken;
+  return refreshAccessToken();
+}
+
+/**
+ * Writes the refresh token back into the .env file.
+ */
+function persistRefreshToken(token) {
+  try {
+    let content = fs.readFileSync(ENV_PATH, 'utf8');
+    if (content.includes('ZOHO_REFRESH_TOKEN=')) {
+      content = content.replace(/ZOHO_REFRESH_TOKEN=.*/, `ZOHO_REFRESH_TOKEN=${token}`);
+    } else {
+      content += `\nZOHO_REFRESH_TOKEN=${token}`;
+    }
+    fs.writeFileSync(ENV_PATH, content);
+  } catch (e) {
+    console.warn('Could not persist refresh token to .env:', e.message);
+  }
+}
+
+/**
+ * Appends rows to the Zoho Sheet.
+ * Each row: [date, url, whatsapp, mail, sms, rcs, total]
+ */
+async function appendToZohoSheet(rows) {
+  const token = await getValidAccessToken();
+
+  const jsonData = rows.map((r) => [
+    r.date,
+    r._id,
+    r.whatsapp,
+    r.mail,
+    r.sms,
+    r.rcs,
+    r.total,
+  ]);
 
   const payload = new URLSearchParams();
   payload.append('method', 'worksheet.records.add');
-  payload.append('sheet_id', ZOHO_SHEET_ID);
-  payload.append('header_row', '10'); // row 10 is the header (D10), data starts at D11
+  payload.append('sheet_id', process.env.ZOHO_SHEET_ID);
   payload.append('json_data', JSON.stringify(jsonData));
 
-  const response = await axios.post(
-    `${ZOHO_API_BASE}/${ZOHO_WORKBOOK_ID}`,
+  const res = await axios.post(
+    `${SHEET_API}/${process.env.ZOHO_WORKBOOK_ID}`,
     payload,
     {
       headers: {
-        Authorization: `Zoho-oauthtoken ${ZOHO_ACCESS_TOKEN}`,
+        Authorization: `Zoho-oauthtoken ${token}`,
         'Content-Type': 'application/x-www-form-urlencoded',
       },
     }
   );
 
-  return response.data;
+  return res.data;
 }
 
-module.exports = { appendToZohoSheet };
+module.exports = { getAuthUrl, exchangeCodeForTokens, appendToZohoSheet };
