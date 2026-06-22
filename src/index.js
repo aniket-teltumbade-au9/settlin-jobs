@@ -23,10 +23,11 @@ app.get('/zoho/auth', (req, res) => {
  */
 app.get('/zoho/callback', async (req, res) => {
   const { code } = req.query;
+  const accountsServerUrl = req.query['accounts-server'];
   if (!code) return res.status(400).send('Missing authorization code');
 
   try {
-    const tokens = await exchangeCodeForTokens(code);
+    const tokens = await exchangeCodeForTokens(code, accountsServerUrl);
     res.send(`
       <h2>Zoho authorization successful</h2>
       <p>Refresh token saved. You can now call <a href="/sync">/sync</a>.</p>
