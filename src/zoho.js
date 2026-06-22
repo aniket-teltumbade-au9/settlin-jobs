@@ -2,8 +2,9 @@ const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
 
-const ACCOUNTS_URL = 'https://accounts.zoho.in/oauth/v2';
-const SHEET_API = 'https://sheet.zoho.in/api/v2';
+const ZOHO_DOMAIN = process.env.ZOHO_DOMAIN || 'zoho.in';
+const ACCOUNTS_URL = `https://accounts.${ZOHO_DOMAIN}/oauth/v2`;
+const SHEET_API = `https://sheet.${ZOHO_DOMAIN}/api/v2`;
 const ENV_PATH = path.resolve(__dirname, '../.env');
 
 // In-memory token cache
